@@ -1,0 +1,9 @@
+{
+  "name": "kindly-test-cicd",
+  "version": "1.0.0",
+  "description": "Test repository for CircleCI pipeline validation",
+  "private": true,
+  "scripts": {
+    "test": "echo 'Test repository for CI/CD pipeline'"
+  }
+}

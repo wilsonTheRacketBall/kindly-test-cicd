@@ -1,0 +1,34 @@
+# Setup workflow to allow simpler CI config for our kindly-plugins-v2 monorepo
+#
+# References:
+# - https://github.com/CircleCI-Public/api-preview-docs/blob/master/docs/setup-workflows.md
+# - https://discuss.circleci.com/t/setup-workflows-open-preview/39516
+version: 2.1
+
+orbs:
+  continuation: circleci/continuation@0.1.2
+
+setup: true
+
+jobs:
+  setup:
+    executor: continuation/default
+    steps:
+      - checkout
+      - run:
+          name: Install pyyaml
+          command: |
+            sudo apt-get update && sudo apt-get install python3-yaml
+      - run:
+          name: Generate config
+          command: python3 .circleci/generate_config.py
+      - continuation/continue:
+          configuration_path: .circleci/config_generated.yml
+
+workflows:
+  setup:
+    jobs:
+      - setup:
+          filters:
+            tags:
+              only: /.*/

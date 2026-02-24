@@ -1,0 +1,213 @@
+version: 2.1
+orbs:
+  slack: circleci/slack@3.4.2
+  gcp-cli: circleci/gcp-cli@3.0.1
+
+jobs:
+  install:
+    parameters:
+      system_name:
+        type: string
+        default: ""
+    docker:
+      - image: cimg/node:20.18
+        environment:
+          SYSTEM_NAME: << parameters.system_name >>
+    steps:
+      - checkout
+      - run:
+          name: Install dependencies
+          command: |
+            if [[ -z "$SYSTEM_NAME" ]]; then echo "No system specified" && exit 0; fi
+            cd systems/$SYSTEM_NAME/functions
+            npm ci
+      - persist_to_workspace:
+          root: ~/project
+          paths:
+            - "systems/*/functions/node_modules"
+
+  lint:
+    parameters:
+      system_name:
+        type: string
+        default: ""
+    docker:
+      - image: cimg/node:20.18
+        environment:
+          SYSTEM_NAME: << parameters.system_name >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ~/project
+      - run:
+          name: Lint system
+          command: |
+            if [[ -z "$SYSTEM_NAME" ]]; then echo "No system specified" && exit 0; fi
+            cd systems/$SYSTEM_NAME/functions
+            npm run lint
+
+  test:
+    parameters:
+      system_name:
+        type: string
+        default: ""
+    docker:
+      - image: cimg/node:20.18
+        environment:
+          SYSTEM_NAME: << parameters.system_name >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ~/project
+      - run:
+          name: Run tests
+          command: |
+            if [[ -z "$SYSTEM_NAME" ]]; then echo "No system specified" && exit 0; fi
+            cd systems/$SYSTEM_NAME/functions
+            npm test
+
+  deploy:
+    parameters:
+      system_name:
+        type: string
+        default: ""
+    docker:
+      - image: cimg/node:20.18
+        environment:
+          SYSTEM_NAME: << parameters.system_name >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ~/project
+      - run:
+          name: Set deployment environment variables
+          command: .circleci/setup_env.sh >> $BASH_ENV
+      - run:
+          name: Verify tag on main branch
+          command: |
+            if [[ "$FIREBASE_ENV" == "production" ]]; then git branch -a --contains tags/$CIRCLE_TAG | grep main; else echo "Only check main in prod"; fi
+      - run:
+          name: Halt deployment if no systems have changed
+          command: |
+            if [[ -z "$SYSTEM_NAME" ]]; then circleci-agent step halt; fi
+      - run:
+          name: Set OIDC variables and Firebase project ID
+          command: |
+            PROJECT_ID=$(python3 -c "
+            import json
+            with open('systems.json') as f:
+                data = json.load(f)
+            print(data['systems']['${SYSTEM_NAME}']['projects']['${FIREBASE_ENV}'])
+            ")
+            echo "export PROJECT_ID=\"${PROJECT_ID}\"" >> $BASH_ENV
+            echo "export OIDC_SERVICE_ACCOUNT_EMAIL=\"cicd-kindly-plugins-v2@${PROJECT_ID}.iam.gserviceaccount.com\"" >> $BASH_ENV
+            echo "export GOOGLE_PROJECT_ID=\"${PROJECT_ID}\"" >> $BASH_ENV
+      - run:
+          name: Check if dry-run mode
+          command: |
+            if [[ "${DRY_RUN_MODE:-false}" == "true" ]]; then
+              echo "✓ DRY_RUN_MODE enabled - pipeline test successful!"
+              echo "  Would deploy system: $SYSTEM_NAME"
+              echo "  Environment: $FIREBASE_ENV"
+              echo "  Firebase project: $PROJECT_ID"
+              echo "  Service account: cicd-kindly-plugins-v2@${PROJECT_ID}.iam.gserviceaccount.com"
+              echo ""
+              echo "Skipping authentication and deployment steps."
+              circleci-agent step halt
+            fi
+      - gcp-cli/setup:
+          use_oidc: true
+      - run:
+          name: Install Firebase CLI
+          command: |
+            npm install -g firebase-tools
+      - run:
+          name: Deploy system
+          command: ./scripts/deploy.sh $FIREBASE_ENV $SYSTEM_NAME
+      - run:
+          name: Halt before slack notification when not production
+          command: |
+            if [[ "$FIREBASE_ENV" != "production" ]]; then echo "Skipping notifications" && circleci-agent step halt; fi
+      - slack/notify:
+          message: "Deployed system $SYSTEM_NAME to $FIREBASE_ENV"
+          color: "#1CBF43"
+          title: "kindly-plugins-v2: $SYSTEM_NAME"
+          title_link: "https://console.firebase.google.com/project/$PROJECT_ID/functions"
+          include_project_field: false
+          include_job_number_field: false
+
+  create_release:
+    docker:
+      - image: cimg/base:2021.04
+    steps:
+      - checkout
+      - run:
+          name: "Create GitHub release"
+          command: |
+            RELEASE_DATA="{\"tag\": \"${CIRCLE_TAG}\", \"username\": \"${CIRCLE_PROJECT_USERNAME}\", \"reponame\": \"${CIRCLE_PROJECT_REPONAME}\"}"
+            curl --fail -XPUT -H "x-api-key: ${KINDLY_GITHUB_BOT_API_KEY}" -d "$RELEASE_DATA" https://github-bot.kindly.ai/release
+
+workflows:
+  version: 2
+  build_test_hold_deploy:
+    jobs:
+      - install:
+          filters:
+            tags:
+              only: /.*/
+
+      - test:
+          requires:
+            - install
+          filters:
+            tags:
+              only: /.*/
+
+      - lint:
+          requires:
+            - install
+          filters:
+            tags:
+              only: /.*/
+
+      - deploy:
+          name: deploy_other
+          context: org-global
+          requires:
+            - test
+            - lint
+          filters:
+            branches:
+              only: /development|main/
+
+      - hold:
+          type: approval
+          requires:
+            - test
+            - lint
+          filters:
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+            branches:
+              ignore: /.*/
+
+      - deploy:
+          name: deploy_production
+          context: org-global
+          requires:
+            - hold
+          filters:
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+            branches:
+              ignore: /.*/
+
+      - create_release:
+          context: org-global
+          requires:
+            - deploy_production
+          filters:
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+            branches:
+              ignore: /.*/

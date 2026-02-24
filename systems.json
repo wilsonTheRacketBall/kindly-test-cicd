@@ -1,0 +1,19 @@
+{
+  "systems": {
+    "shopify": {
+      "projects": {
+        "dev": "test-shopify-dev",
+        "staging": "test-shopify-staging",
+        "production": "test-shopify-prod"
+      }
+    },
+    "dixa": {
+      "projects": {
+        "dev": "test-dixa-dev",
+        "staging": "test-dixa-staging",
+        "production": "test-dixa-prod"
+      },
+      "hosting": true
+    }
+  }
+}

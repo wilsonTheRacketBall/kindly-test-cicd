@@ -1,0 +1,9 @@
+{
+  "name": "test-dixa-functions",
+  "version": "1.0.0",
+  "scripts": {
+    "lint": "echo 'Linting dixa...' && exit 0",
+    "test": "echo 'Testing dixa...' && exit 0",
+    "build": "echo 'Building dixa...' && exit 0"
+  }
+}

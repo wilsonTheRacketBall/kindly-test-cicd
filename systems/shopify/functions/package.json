@@ -1,0 +1,9 @@
+{
+  "name": "test-shopify-functions",
+  "version": "1.0.0",
+  "scripts": {
+    "lint": "echo 'Linting shopify...' && exit 0",
+    "test": "echo 'Testing shopify...' && exit 0",
+    "build": "echo 'Building shopify...' && exit 0"
+  }
+}
